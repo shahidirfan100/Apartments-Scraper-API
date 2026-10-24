@@ -1,0 +1,203 @@
+{
+    "actorSpecification": 1,
+    "fields": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "title": "Property name",
+                "description": "Name of the apartment community or property."
+            },
+            "url": {
+                "type": "string",
+                "title": "Property URL",
+                "description": "Direct Apartments.com URL for the property."
+            },
+            "listing_key": {
+                "type": "string",
+                "title": "Listing key",
+                "description": "Apartments.com listing identifier."
+            },
+            "phone": {
+                "type": "string",
+                "title": "Phone",
+                "description": "Leasing office phone number."
+            },
+            "description": {
+                "type": "string",
+                "title": "Description",
+                "description": "Property description when it differs from the property name."
+            },
+            "street_address": {
+                "type": "string",
+                "title": "Street address",
+                "description": "Street address of the property."
+            },
+            "city": {
+                "type": "string",
+                "title": "City",
+                "description": "City of the property."
+            },
+            "state": {
+                "type": "string",
+                "title": "State",
+                "description": "State or region code of the property."
+            },
+            "zip_code": {
+                "type": "string",
+                "title": "ZIP code",
+                "description": "Postal code of the property."
+            },
+            "country": {
+                "type": "string",
+                "title": "Country",
+                "description": "Country code of the property."
+            },
+            "latitude": {
+                "type": "number",
+                "title": "Latitude",
+                "description": "Latitude coordinate."
+            },
+            "longitude": {
+                "type": "number",
+                "title": "Longitude",
+                "description": "Longitude coordinate."
+            },
+            "property_type": {
+                "type": "string",
+                "title": "Property type",
+                "description": "Property type reported by the listing."
+            },
+            "price_min": {
+                "type": "number",
+                "title": "Minimum rent",
+                "description": "Lowest advertised monthly rent."
+            },
+            "price_max": {
+                "type": "number",
+                "title": "Maximum rent",
+                "description": "Highest advertised monthly rent."
+            },
+            "currency": {
+                "type": "string",
+                "title": "Currency",
+                "description": "Currency code for the rent values."
+            },
+            "availability": {
+                "type": "string",
+                "title": "Availability",
+                "description": "Availability status reported by the listing."
+            },
+            "amenities": {
+                "type": "array",
+                "title": "Amenities",
+                "description": "Amenities merged from the listing and media labels.",
+                "items": {
+                    "type": "string"
+                }
+            },
+            "image_url": {
+                "type": "string",
+                "title": "Main image URL",
+                "description": "Primary property photo URL."
+            },
+            "image_urls": {
+                "type": "array",
+                "title": "Image URLs",
+                "description": "All property photo URLs.",
+                "items": {
+                    "type": "string"
+                }
+            },
+            "source": {
+                "type": "string",
+                "title": "Source",
+                "description": "Source website."
+            },
+            "search_url": {
+                "type": "string",
+                "title": "Search URL",
+                "description": "Search results page where the listing was found."
+            },
+            "page": {
+                "type": "integer",
+                "title": "Page",
+                "description": "Search results page number."
+            },
+            "position": {
+                "type": "integer",
+                "title": "Position",
+                "description": "Position of the listing on the search results page."
+            },
+            "scraped_at": {
+                "type": "string",
+                "title": "Scraped at",
+                "description": "ISO timestamp when the listing was collected."
+            }
+        }
+    },
+    "views": {
+        "overview": {
+            "title": "Overview",
+            "transformation": {
+                "fields": [
+                    "name",
+                    "street_address",
+                    "city",
+                    "state",
+                    "price_min",
+                    "price_max",
+                    "property_type",
+                    "phone",
+                    "image_url",
+                    "url"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "name": {
+                        "label": "Property",
+                        "format": "text"
+                    },
+                    "street_address": {
+                        "label": "Address",
+                        "format": "text"
+                    },
+                    "city": {
+                        "label": "City",
+                        "format": "text"
+                    },
+                    "state": {
+                        "label": "State",
+                        "format": "text"
+                    },
+                    "price_min": {
+                        "label": "Min rent",
+                        "format": "number"
+                    },
+                    "price_max": {
+                        "label": "Max rent",
+                        "format": "number"
+                    },
+                    "property_type": {
+                        "label": "Type",
+                        "format": "text"
+                    },
+                    "phone": {
+                        "label": "Phone",
+                        "format": "text"
+                    },
+                    "image_url": {
+                        "label": "Image",
+                        "format": "image"
+                    },
+                    "url": {
+                        "label": "URL",
+                        "format": "link"
+                    }
+                }
+            }
+        }
+    }
+}

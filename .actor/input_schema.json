@@ -1,0 +1,90 @@
+{
+    "title": "Apartments.com Scraper",
+    "description": "Scrape apartment rental listings from Apartments.com by search URL or location. Returns property names, addresses, rent ranges, amenities, photos, and contact details.",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "startUrl": {
+            "title": "Apartments.com URL",
+            "type": "string",
+            "description": "Full Apartments.com search or property URL. Takes precedence over Location. Leave empty to search by location.",
+            "editor": "textfield"
+        },
+        "location": {
+            "title": "Location",
+            "type": "string",
+            "description": "City and state, neighborhood, or ZIP code, for example Brooklyn, NY, Williamsburg, Brooklyn, NY, or 11201.",
+            "editor": "textfield",
+            "prefill": "Brooklyn, NY",
+            "default": "Brooklyn, NY"
+        },
+        "filters": {
+            "title": "Filters",
+            "type": "object",
+            "description": "Optional filters for location searches. A Start URL keeps its own filters.",
+            "default": {},
+            "properties": {
+                "bedrooms": {
+                    "title": "Bedrooms",
+                    "type": "integer",
+                    "description": "0 for studio, or 1 to 5 bedrooms. Leave empty for any.",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "editor": "number"
+                },
+                "minPrice": {
+                    "title": "Minimum rent",
+                    "type": "integer",
+                    "description": "Minimum monthly rent in US dollars.",
+                    "minimum": 0,
+                    "editor": "number"
+                },
+                "maxPrice": {
+                    "title": "Maximum rent",
+                    "type": "integer",
+                    "description": "Maximum monthly rent in US dollars.",
+                    "minimum": 0,
+                    "editor": "number"
+                },
+                "propertyType": {
+                    "title": "Property type",
+                    "type": "string",
+                    "description": "Property type to search.",
+                    "enum": ["apartments", "condos", "houses", "townhomes"],
+                    "default": "apartments",
+                    "editor": "select"
+                }
+            },
+            "additionalProperties": false,
+            "editor": "schemaBased"
+        },
+        "results_wanted": {
+            "title": "Maximum results",
+            "type": "integer",
+            "description": "Maximum number of listings to save.",
+            "default": 20,
+            "minimum": 1,
+            "editor": "number"
+        },
+        "max_pages": {
+            "title": "Maximum pages",
+            "type": "integer",
+            "description": "Maximum number of search result pages to visit.",
+            "default": 10,
+            "minimum": 1,
+            "editor": "number"
+        },
+        "proxyConfiguration": {
+            "title": "Proxy configuration",
+            "type": "object",
+            "description": "Apify Proxy is recommended. Residential proxies are used by default, with location fallback when a request is challenged.",
+            "editor": "proxy",
+            "default": {
+                "useApifyProxy": true,
+                "apifyProxyGroups": ["RESIDENTIAL"]
+            }
+        }
+    },
+    "required": [],
+    "additionalProperties": false
+}
