@@ -537,6 +537,48 @@ export function parseSearchPage(html, pageUrl) {
     };
 }
 
+export function isChallengePage(html) {
+    return /sec-if-cpt-container|Powered and protected by|Pardon Our Interruption|Verify you are a human|cf-chl|Attention Required!|akamai-logo-sec-abc|<title>\s*Access Denied\s*<\/title>/i.test(
+        html,
+    );
+}
+
+export function classifySearchPage(html, pageUrl) {
+    const parsed = parseSearchPage(html, pageUrl);
+    if (parsed.items.length) return { kind: 'items', parsed };
+    if (parsed.notFound) return { kind: 'not_found', parsed };
+    if (parsed.totalResults === 0 || /(^|\D)0\s+(apartments|rentals|results?)/i.test(parsed.title)) {
+        return { kind: 'empty', parsed };
+    }
+    if (parsed.totalPages || parsed.pageNumber) return { kind: 'empty', parsed };
+    if (/apartments|rentals/i.test(parsed.title)) return { kind: 'empty', parsed };
+    return { kind: 'invalid', parsed };
+}
+
+export function buildNextPageUrl(currentUrl, pagination) {
+    if (pagination?.nextUrl) {
+        try {
+            return new URL(pagination.nextUrl, currentUrl).toString();
+        } catch {
+            return null;
+        }
+    }
+    const page = pagination?.pageNumber;
+    const total = pagination?.totalPages;
+    if (!page || !total || page >= total) return null;
+    try {
+        const url = new URL(currentUrl);
+        const parts = url.pathname.split('/').filter(Boolean);
+        if (/^\d+$/.test(parts[parts.length - 1] || '')) parts[parts.length - 1] = String(page + 1);
+        else parts.push(String(page + 1));
+        url.pathname = `/${parts.join('/')}/`;
+        url.search = '';
+        return url.toString();
+    } catch {
+        return null;
+    }
+}
+
 export function parseDetailPage(html, pageUrl) {
     const documents = extractJsonLd(html);
     for (const document of documents) {

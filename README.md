@@ -1,3 +1,5 @@
+## What does Apartments.com Scraper do?
+
 Apartments.com Scraper collects apartment rental listings by city, neighborhood, ZIP code, or Apartments.com URL. It returns property names, addresses, rent ranges, amenities, and photos when the listing provides them.
 
 ## Why use Apartments.com Scraper?
@@ -45,24 +47,32 @@ Fields that a listing does not publish are left out of that record instead of be
 1. Open the Actor on Apify Store.
 2. Enter a location, or paste an Apartments.com search or property URL.
 3. Set the result limit and optional filters.
-4. Keep the default residential proxy setting for reliable access.
+4. Keep the default proxy setting for reliable access.
 5. Run the Actor.
 6. Download the dataset or connect it to your workflow.
 
+A minimal run needs only a location:
+
+```json
+{
+    "location": "Brooklyn, NY"
+}
+```
+
 ## Input Parameters
 
-| Parameter              | Type    | Required | Default           | Description                                                                                                      |
-| ---------------------- | ------- | -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `startUrl`             | String  | No       | -                 | Apartments.com search or property URL. Takes precedence over `location`.                                         |
-| `location`             | String  | No       | `Brooklyn, NY`    | City and state, neighborhood, or ZIP code, for example `Brooklyn, NY`, `Williamsburg, Brooklyn, NY`, or `11201`. |
-| `filters`              | Object  | No       | `{}`              | Optional filters for location searches.                                                                          |
-| `filters.bedrooms`     | Integer | No       | -                 | `0` for studio, or `1` to `5` bedrooms. Leave empty for any.                                                     |
-| `filters.minPrice`     | Integer | No       | -                 | Minimum monthly rent in US dollars.                                                                              |
-| `filters.maxPrice`     | Integer | No       | -                 | Maximum monthly rent in US dollars.                                                                              |
-| `filters.propertyType` | String  | No       | `apartments`      | One of `apartments`, `condos`, `houses`, or `townhomes`.                                                         |
-| `results_wanted`       | Integer | No       | `20`              | Maximum number of listings to save.                                                                              |
-| `max_pages`            | Integer | No       | `10`              | Maximum number of search result pages to visit.                                                                  |
-| `proxyConfiguration`   | Object  | No       | Apify Residential | Proxy settings. Residential proxies are recommended.                                                             |
+| Parameter              | Type    | Required | Default         | Description                                                                                                      |
+| ---------------------- | ------- | -------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `startUrl`             | String  | No       | -               | Apartments.com search or property URL. Takes precedence over `location`.                                         |
+| `location`             | String  | No       | `Brooklyn, NY`  | City and state, neighborhood, or ZIP code, for example `Brooklyn, NY`, `Williamsburg, Brooklyn, NY`, or `11201`. |
+| `filters`              | Object  | No       | `{}`            | Optional filters for location searches.                                                                          |
+| `filters.bedrooms`     | Integer | No       | -               | `0` for studio, or `1` to `5` bedrooms. Leave empty for any.                                                     |
+| `filters.minPrice`     | Integer | No       | -               | Minimum monthly rent in US dollars.                                                                              |
+| `filters.maxPrice`     | Integer | No       | -               | Maximum monthly rent in US dollars.                                                                              |
+| `filters.propertyType` | String  | No       | `apartments`    | One of `apartments`, `condos`, `houses`, or `townhomes`.                                                         |
+| `results_wanted`       | Integer | No       | `20`            | Maximum number of listings to save.                                                                              |
+| `max_pages`            | Integer | No       | `10`            | Maximum number of search result pages to visit.                                                                  |
+| `proxyConfiguration`   | Object  | No       | Apify Unblocker | Proxy settings. Unblocker is used by default and is billed in units per request.                                 |
 
 ### Search mode priority
 
@@ -220,8 +230,7 @@ The sample shows three of the 95 photo URLs returned for this property.
 - Keep `results_wanted` small during your first run, then increase it after you confirm the output.
 - `filters.bedrooms` and `filters.propertyType` are applied in the search URL. `filters.minPrice` and `filters.maxPrice` are applied to the collected listings.
 - A price filter keeps a listing when its advertised rent range overlaps your range. A property with prices from $2,995 to $3,195 can still appear in a search with a $3,000 maximum.
-- Residential proxies are recommended. Data-center requests are more likely to be blocked. Leave the proxy country empty to let the Actor rotate locations when a request is challenged.
-- The Actor reuses a working proxy session and its cookies across pages, so larger runs are less likely to be interrupted by blocks.
+- Apify Unblocker is billed in units per request. Switch the proxy group to `RESIDENTIAL` if your plan does not include Unblocker.
 - Property photos are collected for every listing, so `image_urls` can contain dozens of URLs.
 - Amenities are merged from the listing details and the property media labels without opening detail pages. If the source does not publish any amenity data, the `amenities` field is omitted.
 - Some listings do not publish rent or a description. Those fields are omitted from the record.
@@ -256,6 +265,10 @@ Yes. Paste the property URL in `startUrl`. The Actor returns one record with the
 ### Why are some rent values missing?
 
 Some listings do not publish rent on Apartments.com. When a listing has no rent data, the rent fields are omitted instead of being saved as null.
+
+### Why does the run stop with a bot challenge message?
+
+Apartments.com uses a browser check that rejects most data-center and residential traffic. The default Apify Unblocker proxy passes that check. If Unblocker is not available on your plan, switch the proxy group to `RESIDENTIAL` and run again; a residential run can still be challenged during a busy period.
 
 ### Why do I get fewer results than I requested?
 

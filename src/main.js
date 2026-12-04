@@ -3,179 +3,214 @@ import { Impit } from 'impit';
 import { CookieJar } from 'tough-cookie';
 
 import {
+    buildNextPageUrl,
+    classifySearchPage,
     DEFAULT_LOCATION,
     extractAmenitiesFromMedia,
     filterItems,
+    isChallengePage,
     isDetailUrl,
     mapProperty,
     normalizeInput,
     parseDetailPage,
-    parseSearchPage,
     resolveLocationUrl,
 } from './apartments.js';
 
-const REQUEST_TIMEOUT_MS = 60000;
-const MAX_RETRIES = 8;
+const PAGE_TIMEOUT_MS = 45000;
+const UNBLOCKER_TIMEOUT_MS = 60000;
+const MAX_ATTEMPTS = 6;
 const DEFAULT_PROXY_CONFIGURATION = {
     useApifyProxy: true,
-    apifyProxyGroups: ['RESIDENTIAL'],
+    apifyProxyGroups: ['UNBLOCKER'],
 };
-const FALLBACK_PROXY_COUNTRIES = ['GB', 'IE', 'AU', 'NL'];
-const MEDIA_CONCURRENCY = 4;
+// Unblocker passes the page challenge. Media is cheaper and faster from a fresh residential GB or AU session.
+const RESIDENTIAL_COUNTRIES = ['GB', 'IE', 'AU', 'NL'];
+const MEDIA_COUNTRIES = ['GB', 'AU'];
+// shortcut: media is best-effort; a few failures stop it rather than block the run.
+const MEDIA_FAILURE_LIMIT = 5;
+
+const PAGE_HEADERS = {
+    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'accept-language': 'en-US,en;q=0.9',
+};
+// The media endpoint rejects requests without the browser fetch metadata headers.
+const MEDIA_HEADERS = {
+    accept: 'application/json, text/plain, */*',
+    'accept-language': 'en-US,en;q=0.9',
+    'content-type': 'application/json',
+    origin: 'https://www.apartments.com',
+    'x-requested-with': 'XMLHttpRequest',
+    'sec-fetch-site': 'same-origin',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-dest': 'empty',
+};
+
+let pageSession = null;
+let mediaSession = null;
+let mediaAttempt = 0;
+let proxyWarningLogged = false;
 let mediaFailures = 0;
-let persistentPageClient = null;
+let mediaDisabled = false;
 
 const sleep = (milliseconds) =>
     new Promise((resolve) => {
         setTimeout(resolve, milliseconds);
     });
 
-function isBlocked(html) {
-    return /<title>\s*Access Denied\s*<\/title>|Pardon Our Interruption|Verify you are a human|cf-chl|Attention Required!|sec-if-cpt-container|behavioral-content|akamai-logo-sec-abc|Powered and protected by/i.test(
-        html,
-    );
+function normalizeGroups(value) {
+    return Array.isArray(value) ? value.map((group) => String(group).toUpperCase()) : [];
 }
 
-async function createProxyPool(inputProxyConfiguration) {
+async function createApifyConfiguration(options, kind) {
+    try {
+        const configuration = await Actor.createProxyConfiguration({ useApifyProxy: true, ...options });
+        return configuration ? { configuration, kind } : null;
+    } catch (error) {
+        log.debug(`Could not create the ${kind} proxy (${error.message}).`);
+        return null;
+    }
+}
+
+async function createProxyPools(inputProxyConfiguration) {
     const config =
         inputProxyConfiguration && typeof inputProxyConfiguration === 'object'
             ? inputProxyConfiguration
             : DEFAULT_PROXY_CONFIGURATION;
-    const hasCountry = Boolean(config.apifyProxyCountry);
-    const hasCustomUrls = Array.isArray(config.proxyUrls) && config.proxyUrls.length > 0;
+    const customUrls = Array.isArray(config.proxyUrls) && config.proxyUrls.length > 0;
     const disabled = config.useApifyProxy === false;
 
-    if (hasCountry || hasCustomUrls || disabled) {
-        const created = await Actor.createProxyConfiguration(config);
-        return created ? [created] : [undefined];
+    if (customUrls || disabled) {
+        const configuration = await Actor.createProxyConfiguration(config);
+        const entry = { configuration: configuration || null, kind: 'custom' };
+        return { page: [entry], media: [entry] };
     }
 
-    const groups =
-        Array.isArray(config.apifyProxyGroups) && config.apifyProxyGroups.length
-            ? config.apifyProxyGroups
-            : DEFAULT_PROXY_CONFIGURATION.apifyProxyGroups;
-    const pool = [];
+    if (!process.env.APIFY_PROXY_PASSWORD && !process.env.APIFY_TOKEN) {
+        log.warning('No Apify proxy credentials were found. Requests will use the runner IP.');
+        const entry = { configuration: null, kind: 'direct' };
+        return { page: [entry], media: [entry] };
+    }
 
-    for (const country of FALLBACK_PROXY_COUNTRIES) {
-        try {
-            const created = await Actor.createProxyConfiguration({
-                ...config,
-                useApifyProxy: true,
-                apifyProxyGroups: groups,
-                apifyProxyCountry: country,
-            });
-            if (created) pool.push(created);
-        } catch (error) {
-            log.warning(`Could not enable the ${country} proxy location: ${error.message}`);
+    const groups = normalizeGroups(config.apifyProxyGroups);
+    const wantsUnblocker = groups.length === 0 || groups.includes('UNBLOCKER');
+    const fallbackGroups = groups.filter((group) => group !== 'UNBLOCKER');
+    const residentialGroups = fallbackGroups.length ? fallbackGroups : ['RESIDENTIAL'];
+    const countries = config.apifyProxyCountry ? [config.apifyProxyCountry] : RESIDENTIAL_COUNTRIES;
+
+    const page = [];
+    if (wantsUnblocker) {
+        const unblocker = await createApifyConfiguration({ apifyProxyGroups: ['UNBLOCKER'] }, 'unblocker');
+        if (unblocker) page.push(unblocker);
+    }
+
+    const media = [];
+    for (const country of countries) {
+        const entry = await createApifyConfiguration(
+            { apifyProxyGroups: residentialGroups, apifyProxyCountry: country },
+            'apify',
+        );
+        if (!entry) continue;
+        entry.country = country;
+        page.push(entry);
+        if (config.apifyProxyCountry || MEDIA_COUNTRIES.includes(country)) media.push(entry);
+    }
+    if (!media.length) {
+        for (const country of MEDIA_COUNTRIES) {
+            const entry = await createApifyConfiguration(
+                { apifyProxyGroups: residentialGroups, apifyProxyCountry: country },
+                'apify',
+            );
+            if (entry) {
+                entry.country = country;
+                media.push(entry);
+            }
         }
     }
+    const rotating = await createApifyConfiguration({ apifyProxyGroups: residentialGroups }, 'apify');
+    if (rotating) page.push(rotating);
 
-    try {
-        const created = await Actor.createProxyConfiguration({
-            ...config,
-            useApifyProxy: true,
-            apifyProxyGroups: groups,
-        });
-        if (created) pool.push(created);
-    } catch (error) {
-        log.warning(`Could not enable the rotating proxy location: ${error.message}`);
-    }
-
-    return pool.length ? pool : [undefined];
+    if (!page.length) page.push({ configuration: null, kind: 'direct' });
+    if (!media.length) media.push({ configuration: null, kind: 'direct' });
+    return { page, media };
 }
 
-async function createClient(proxyPool, attempt) {
-    const proxyConfiguration = proxyPool[(attempt - 1) % proxyPool.length];
+async function createSession(entry) {
     let proxyUrl;
-    if (proxyConfiguration) {
+    if (entry.configuration) {
         try {
-            proxyUrl = await proxyConfiguration.newUrl();
+            proxyUrl = await entry.configuration.newUrl();
         } catch (error) {
-            log.warning(`Could not create a proxy session: ${error.message}`);
+            if (!proxyWarningLogged) {
+                log.warning(`Could not create a proxy session (${error.message}). Requests will use the runner IP.`);
+                proxyWarningLogged = true;
+            }
         }
     }
     return new Impit({
         browser: 'ios18',
-        timeout: REQUEST_TIMEOUT_MS,
+        timeout: entry.kind === 'unblocker' ? UNBLOCKER_TIMEOUT_MS : PAGE_TIMEOUT_MS,
         cookieJar: new CookieJar(),
         ...(proxyUrl ? { proxyUrl } : {}),
+        // Unblocker terminates TLS with its own certificate, so impit cannot verify it.
+        ...(entry.kind === 'unblocker' ? { ignoreTlsErrors: true } : {}),
     });
 }
 
-async function getPageClient(proxyPool, attempt) {
-    if (!persistentPageClient) persistentPageClient = await createClient(proxyPool, attempt);
-    return persistentPageClient;
+async function getPageSession(pool, attempt) {
+    if (!pageSession) pageSession = await createSession(pool[(attempt - 1) % pool.length]);
+    return pageSession;
 }
 
-function resetPageClient() {
-    persistentPageClient = null;
+function resetPageSession() {
+    pageSession = null;
 }
 
-async function fetchHtml(url, proxyPool, validate) {
-    let lastError;
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
-        const client = await getPageClient(proxyPool, attempt);
+async function getMediaSession(pool) {
+    if (!mediaSession) {
+        mediaAttempt += 1;
+        mediaSession = await createSession(pool[(mediaAttempt - 1) % pool.length]);
+    }
+    return mediaSession;
+}
+
+function resetMediaSession() {
+    mediaSession = null;
+}
+
+function failureMessage(reason) {
+    if (/challenge|denied|403/i.test(reason)) {
+        return 'Apartments.com returned a bot challenge instead of listings. Enable the Apify Unblocker or Residential proxy and retry.';
+    }
+    return `Apartments.com did not return a search page (${reason}).`;
+}
+
+async function fetchPage(url, pool) {
+    let lastReason = 'no response';
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        const client = await getPageSession(pool, attempt);
         try {
-            const response = await client.fetch(url, {
-                headers: {
-                    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                    'accept-language': 'en-US,en;q=0.9',
-                },
-            });
+            const response = await client.fetch(url, { headers: PAGE_HEADERS });
             const html = await response.text();
             if (response.status === 404) return { status: 404, html };
-            if (response.status === 200 && !isBlocked(html) && (!validate || validate(html))) {
-                return { status: 200, html };
-            }
-            let reason = `HTTP ${response.status}`;
-            if (response.status === 200) {
-                reason = isBlocked(html) ? 'blocked page' : 'missing expected data';
-            }
-            lastError = new Error(reason);
-            log.debug(`Request attempt ${attempt}/${MAX_RETRIES} failed for ${url}: ${reason}`);
+            if (response.status === 200 && !isChallengePage(html)) return { status: 200, html };
+            if (response.status === 200) lastReason = 'bot challenge';
+            else if (response.status === 403) lastReason = 'access denied';
+            else if (response.status === 429 || response.status >= 500) lastReason = `HTTP ${response.status}`;
+            else return { status: response.status, html, reason: `HTTP ${response.status}` };
         } catch (error) {
-            lastError = error;
-            log.debug(`Request attempt ${attempt}/${MAX_RETRIES} errored for ${url}: ${error.message}`);
+            lastReason = error.message;
         }
-        resetPageClient();
-        if (attempt < MAX_RETRIES) await sleep(attempt * 1000 + Math.random() * 500);
+        log.debug(`Request attempt ${attempt}/${MAX_ATTEMPTS} failed for ${url}: ${lastReason}`);
+        resetPageSession();
+        if (attempt < MAX_ATTEMPTS) await sleep(Math.min(1500 * 2 ** (attempt - 1), 8000) + Math.random() * 500);
     }
-    throw lastError || new Error(`Request failed for ${url}`);
-}
-
-async function mapWithConcurrency(items, limit, mapper) {
-    const results = new Array(items.length);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-        while (cursor < items.length) {
-            const index = cursor;
-            cursor += 1;
-
-            results[index] = await mapper(items[index], index);
-        }
-    });
-    await Promise.all(workers);
-    return results;
-}
-
-async function createMediaClients(proxyPool, count) {
-    const clients = [];
-    for (let index = 0; index < count; index += 1) {
-        clients.push(await createClient(proxyPool, index + 1));
-    }
-    return clients;
+    return { status: 0, html: '', reason: lastReason };
 }
 
 async function fetchMediaItems(client, listingKey, referer) {
     const response = await client.fetch('https://www.apartments.com/services/property/media/', {
         method: 'POST',
-        headers: {
-            accept: 'application/json, text/plain, */*',
-            'content-type': 'application/json',
-            origin: 'https://www.apartments.com',
-            referer,
-            'x-requested-with': 'XMLHttpRequest',
-        },
+        headers: { ...MEDIA_HEADERS, referer },
         body: JSON.stringify({ ListingKey: listingKey, ListingType: 5 }),
     });
     if (!response.ok) throw new Error(`Media request returned HTTP ${response.status}`);
@@ -183,70 +218,77 @@ async function fetchMediaItems(client, listingKey, referer) {
     return Array.isArray(data?.Items) ? data.Items : [];
 }
 
-async function enrichWithMedia(items, proxyPool, referer) {
-    const targets = items.filter((item) => item.listing_key);
-    if (!targets.length) return items;
+async function fetchMediaWithRetry(listingKey, referer, mediaPool) {
+    let lastError;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        const client = await getMediaSession(mediaPool);
+        try {
+            return await fetchMediaItems(client, listingKey, referer);
+        } catch (error) {
+            lastError = error;
+            resetMediaSession();
+            if (!/HTTP 403|HTTP 429|HTTP 5\d\d/.test(error.message)) break;
+        }
+    }
+    throw lastError;
+}
 
-    const clients = await createMediaClients(proxyPool, Math.min(MEDIA_CONCURRENCY, targets.length));
-    const enrichedTargets = await mapWithConcurrency(targets, clients.length, async (item, index) => {
-        const start = index % clients.length;
-        for (let attempt = 0; attempt < clients.length; attempt += 1) {
-            const client = clients[(start + attempt) % clients.length];
-            try {
-                const media = await fetchMediaItems(client, item.listing_key, referer);
-                if (media.length) {
-                    const urls = [
-                        ...new Set(
-                            media
-                                .map((entry) => entry?.Url)
-                                .filter((url) => typeof url === 'string' && /^https?:\/\//.test(url)),
-                        ),
-                    ];
-                    const labels = extractAmenitiesFromMedia(media);
-                    const next = { ...item };
-                    if (urls.length) {
-                        next.image_urls = urls;
-                        next.image_url = urls[0];
-                    }
-                    if (labels.length) {
-                        next.amenities = [...new Set([...(item.amenities || []), ...labels])];
-                    }
-                    return next;
-                }
-                return item;
-            } catch {
-                // Try the next media client.
-                continue;
+async function enrichWithMedia(items, referer, mediaPool) {
+    if (mediaDisabled) return items;
+    for (const item of items) {
+        if (!item.listing_key) continue;
+        try {
+            const media = await fetchMediaWithRetry(item.listing_key, referer, mediaPool);
+            if (!media.length) continue;
+            const urls = [
+                ...new Set(
+                    media
+                        .map((entry) => entry?.Url)
+                        .filter((url) => typeof url === 'string' && /^https?:\/\//.test(url)),
+                ),
+            ];
+            const labels = extractAmenitiesFromMedia(media);
+            if (urls.length) {
+                item.image_urls = urls;
+                item.image_url = urls[0];
+            }
+            if (labels.length) {
+                item.amenities = [...new Set([...(item.amenities || []), ...labels])];
+            }
+        } catch (error) {
+            mediaFailures += 1;
+            if (mediaFailures === 1) log.warning(`Media metadata is unavailable (${error.message}).`);
+            if (mediaFailures >= MEDIA_FAILURE_LIMIT) {
+                mediaDisabled = true;
+                log.warning('Stopped requesting media metadata after repeated failures.');
+                break;
             }
         }
-        mediaFailures += 1;
+    }
+    return items;
+}
+
+function pageItems(parsed, scrapedAt) {
+    return parsed.items.map((product, index) => {
+        const item = mapProperty(product, {
+            searchUrl: parsed.pageUrl,
+            pageNumber: parsed.pageNumber,
+            position: index + 1,
+            scrapedAt,
+        });
+        const placard = parsed.placards?.[item.listing_key];
+        if (placard?.amenities?.length) {
+            item.amenities = [...new Set([...(item.amenities || []), ...placard.amenities])];
+        }
+        if (!item.image_url && placard?.image) {
+            item.image_url = placard.image;
+            item.image_urls = [placard.image];
+        }
         return item;
     });
-
-    const enrichedByKey = new Map(enrichedTargets.map((item) => [item.listing_key, item]));
-    return items.map((item) => (item.listing_key ? enrichedByKey.get(item.listing_key) || item : item));
 }
 
-function isUsableSearchPage(html, url) {
-    const parsed = parseSearchPage(html, url);
-    return (
-        parsed.items.length > 0 ||
-        parsed.notFound ||
-        parsed.totalResults === 0 ||
-        /0 (Apartments|Rentals)|No Results/i.test(parsed.title)
-    );
-}
-
-function resolveNextUrl(nextUrl, currentUrl) {
-    if (!nextUrl) return null;
-    try {
-        return new URL(nextUrl, currentUrl).toString();
-    } catch {
-        return null;
-    }
-}
-
-async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
+async function scrapeSearch(startUrl, input, pools, scrapedAt) {
     let currentUrl = startUrl;
     let pagesProcessed = 0;
     let saved = 0;
@@ -262,17 +304,23 @@ async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
         seenPages.add(currentUrl);
 
         const pageUrl = currentUrl;
-        const { status, html } = await fetchHtml(pageUrl, proxyPool, (body) => isUsableSearchPage(body, pageUrl));
-        if (status === 404) {
+        const response = await fetchPage(pageUrl, pools.page);
+        if (response.status === 404) {
             if (pagesProcessed === 0) {
                 throw new Error('Apartments.com returned 404 for the start URL. Check the URL or location.');
             }
             stopReason = 'not_found';
             break;
         }
+        if (response.status !== 200) {
+            if (pagesProcessed === 0) throw new Error(failureMessage(response.reason));
+            stopReason = 'request_failed';
+            log.warning(`Stopped after page ${pagesProcessed}: ${failureMessage(response.reason)}`);
+            break;
+        }
 
-        const parsed = parseSearchPage(html, currentUrl);
-        if (parsed.notFound) {
+        const verdict = classifySearchPage(response.html, currentUrl);
+        if (verdict.kind === 'not_found') {
             if (pagesProcessed === 0) {
                 throw new Error(
                     'Apartments.com returned a not-found page for the start URL. Check the URL or location.',
@@ -281,7 +329,15 @@ async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
             stopReason = 'not_found';
             break;
         }
-        if (!parsed.items.length) {
+        if (verdict.kind === 'invalid') {
+            if (pagesProcessed === 0) {
+                throw new Error('Apartments.com returned a page without listings data. Try again later.');
+            }
+            stopReason = 'unexpected_page';
+            log.warning(`Stopped after page ${pagesProcessed}: the next page had no listings data.`);
+            break;
+        }
+        if (verdict.kind === 'empty') {
             if (pagesProcessed === 0) {
                 throw new Error('No listings were found on the start URL. Check the URL, location, or filters.');
             }
@@ -289,39 +345,12 @@ async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
             break;
         }
 
+        const { parsed } = verdict;
         pagesProcessed += 1;
-        const pageNumber = parsed.pageNumber || pagesProcessed;
-        const mapped = parsed.items.map((product, index) => {
-            const item = mapProperty(product, {
-                searchUrl: parsed.pageUrl,
-                pageNumber,
-                position: index + 1,
-                scrapedAt,
-            });
-            const placard = parsed.placards?.[item.listing_key];
-            if (placard?.amenities?.length) {
-                item.amenities = [...new Set([...(item.amenities || []), ...placard.amenities])];
-            }
-            if (!item.image_url && placard?.image) {
-                item.image_url = placard.image;
-                item.image_urls = [placard.image];
-            }
-            return item;
-        });
-        const amenitiesByKey = new Map();
-        for (const item of mapped) {
-            if (!item.listing_key) continue;
-            const current = amenitiesByKey.get(item.listing_key) || [];
-            if ((item.amenities?.length || 0) > current.length) {
-                amenitiesByKey.set(item.listing_key, item.amenities || []);
-            }
-        }
-        for (const item of mapped) {
-            const best = amenitiesByKey.get(item.listing_key);
-            if (best && best.length > (item.amenities?.length || 0)) item.amenities = best;
-        }
-        const enriched = await enrichWithMedia(mapped, proxyPool, pageUrl);
-        const filtered = filterItems(enriched, input.filters);
+        const { pageNumber } = parsed;
+        const currentPage = pageNumber || pagesProcessed;
+        const mapped = pageItems(parsed, scrapedAt);
+        const filtered = filterItems(mapped, input.filters);
         const batch = [];
 
         for (const item of filtered) {
@@ -333,23 +362,24 @@ async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
         }
 
         if (batch.length) {
+            await enrichWithMedia(batch, pageUrl, pools.media);
             await Actor.pushData(batch);
             saved += batch.length;
-            log.info(`Saved ${batch.length} listings from page ${pageNumber} | total=${saved}/${input.resultsWanted}`);
+            log.info(`Saved ${batch.length} listings from page ${currentPage} | total=${saved}/${input.resultsWanted}`);
         } else {
-            log.info(`Page ${pageNumber} produced no matching listings | total=${saved}/${input.resultsWanted}`);
+            log.info(`Page ${currentPage} produced no matching listings | total=${saved}/${input.resultsWanted}`);
         }
 
         if (saved >= input.resultsWanted) {
             stopReason = 'results_reached';
             break;
         }
-        if (parsed.totalPages && pageNumber >= parsed.totalPages) {
+        if (parsed.totalPages && currentPage >= parsed.totalPages) {
             stopReason = 'last_page';
             break;
         }
 
-        const nextUrl = resolveNextUrl(parsed.nextUrl, currentUrl);
+        const nextUrl = buildNextPageUrl(currentUrl, parsed);
         if (!nextUrl) {
             stopReason = 'no_next_page';
             break;
@@ -364,11 +394,12 @@ async function scrapeSearch(startUrl, input, proxyPool, scrapedAt) {
     return { saved, pagesProcessed, stopReason };
 }
 
-async function scrapeDetail(url, proxyPool, scrapedAt) {
-    const { status, html } = await fetchHtml(url, proxyPool, (body) => Boolean(parseDetailPage(body, url).product));
-    if (status === 404) throw new Error('Apartments.com returned 404 for the property URL.');
+async function scrapeDetail(url, pools, scrapedAt) {
+    const response = await fetchPage(url, pools.page);
+    if (response.status === 404) throw new Error('Apartments.com returned 404 for the property URL.');
+    if (response.status !== 200) throw new Error(failureMessage(response.reason));
 
-    const { product } = parseDetailPage(html, url);
+    const { product } = parseDetailPage(response.html, url);
     if (!product) {
         throw new Error('Could not read property data from the URL. Use a search URL or a valid property URL.');
     }
@@ -377,8 +408,8 @@ async function scrapeDetail(url, proxyPool, scrapedAt) {
     if (!item.name || !item.url) {
         throw new Error('The property page did not contain the expected structured data.');
     }
-    const [enriched] = await enrichWithMedia([item], proxyPool, url);
-    return enriched;
+    await enrichWithMedia([item], url, pools.media);
+    return item;
 }
 
 async function resolveTarget(input) {
@@ -393,22 +424,21 @@ await Actor.init();
 try {
     const rawInput = (await Actor.getInput()) || {};
     const input = normalizeInput(rawInput);
-    const proxyPool = await createProxyPool(rawInput.proxyConfiguration);
+    const pools = await createProxyPools(rawInput.proxyConfiguration);
 
     const target = await resolveTarget(input);
     const scrapedAt = new Date().toISOString();
 
     log.info(
-        `Starting Apartments.com scrape | mode=${target.mode} | results=${input.resultsWanted} | maxPages=${input.maxPages}`,
+        `Starting Apartments.com scrape | mode=${target.mode} | results=${input.resultsWanted} | maxPages=${input.maxPages} | pageProxy=${pools.page[0].kind}`,
     );
 
     if (isDetailUrl(target.url)) {
-        const item = await scrapeDetail(target.url, proxyPool, scrapedAt);
+        const item = await scrapeDetail(target.url, pools, scrapedAt);
         await Actor.pushData(item);
-        if (mediaFailures > 0) log.warning(`Media metadata was unavailable for ${mediaFailures} listings.`);
         log.info('Run complete | saved=1 | pages=1 | mode=detail');
     } else {
-        const summary = await scrapeSearch(target.url, input, proxyPool, scrapedAt);
+        const summary = await scrapeSearch(target.url, input, pools, scrapedAt);
         if (summary.saved === 0) {
             throw new Error('No listings were collected. Check the URL, location, filters, or proxy configuration.');
         }
@@ -417,7 +447,6 @@ try {
                 `Collected ${summary.saved} of ${input.resultsWanted} requested listings | stop=${summary.stopReason}`,
             );
         }
-        if (mediaFailures > 0) log.warning(`Media metadata was unavailable for ${mediaFailures} listings.`);
         log.info(
             `Run complete | saved=${summary.saved} | pages=${summary.pagesProcessed} | stop=${summary.stopReason}`,
         );
@@ -426,6 +455,5 @@ try {
     await Actor.exit();
 } catch (error) {
     log.error(`Run failed: ${error.message}`);
-    process.exitCode = 1;
     await Actor.exit({ exitCode: 1 });
 }

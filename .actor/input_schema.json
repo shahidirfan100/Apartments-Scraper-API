@@ -77,11 +77,11 @@
         "proxyConfiguration": {
             "title": "Proxy configuration",
             "type": "object",
-            "description": "Apify Proxy is recommended. Residential proxies are used by default, with location fallback when a request is challenged.",
+            "description": "Apify Unblocker is used by default because the site blocks most residential sessions. Unblocker is billed in units per request. Switch the group to RESIDENTIAL if your plan does not include Unblocker.",
             "editor": "proxy",
             "default": {
                 "useApifyProxy": true,
-                "apifyProxyGroups": ["RESIDENTIAL"]
+                "apifyProxyGroups": ["UNBLOCKER"]
             }
         }
     },

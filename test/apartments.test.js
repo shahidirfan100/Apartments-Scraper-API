@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+    buildNextPageUrl,
     buildSearchUrl,
+    classifySearchPage,
     extractAmenitiesFromMedia,
     extractJsonLd,
     filterItems,
+    isChallengePage,
     isDetailUrl,
     locationToSlug,
     mapProperty,
@@ -170,6 +173,61 @@ describe('search page parsing', () => {
         );
         expect(parsed.notFound).toBe(true);
         expect(parsed.items).toHaveLength(0);
+    });
+});
+
+describe('page classification', () => {
+    it('separates listing pages from empty and invalid pages', () => {
+        const withItems = searchPage({ items: [sampleProduct()] });
+        expect(classifySearchPage(withItems, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('items');
+
+        const empty = searchPage({ items: [], total: 0 });
+        expect(classifySearchPage(empty, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('empty');
+
+        const missing = '<html><head><title></title></head><body>no data</body></html>';
+        expect(classifySearchPage(missing, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
+
+        const notFound = '<html><head><title>404 Page Not Found</title></head><body></body></html>';
+        expect(classifySearchPage(notFound, 'https://www.apartments.com/missing/').kind).toBe('not_found');
+    });
+
+    it('recognizes challenge pages', () => {
+        expect(isChallengePage('<div id="sec-if-cpt-container"></div>')).toBe(true);
+        expect(isChallengePage('<p class="scf-akamai-protected-by">Powered and protected by</p>')).toBe(true);
+        expect(isChallengePage('<title>Apartments for Rent in Brooklyn NY</title>')).toBe(false);
+    });
+});
+
+describe('pagination links', () => {
+    it('uses rel=next when the page provides it', () => {
+        expect(
+            buildNextPageUrl('https://www.apartments.com/brooklyn-ny/', {
+                nextUrl: 'https://www.apartments.com/brooklyn-ny/2/',
+                pageNumber: 1,
+                totalPages: 3,
+            }),
+        ).toBe('https://www.apartments.com/brooklyn-ny/2/');
+    });
+
+    it('builds the next page from the page range when rel=next is missing', () => {
+        expect(buildNextPageUrl('https://www.apartments.com/brooklyn-ny/', { pageNumber: 1, totalPages: 3 })).toBe(
+            'https://www.apartments.com/brooklyn-ny/2/',
+        );
+        expect(
+            buildNextPageUrl('https://www.apartments.com/brooklyn-ny/1-bedrooms/', {
+                pageNumber: 2,
+                totalPages: 6,
+            }),
+        ).toBe('https://www.apartments.com/brooklyn-ny/1-bedrooms/3/');
+        expect(buildNextPageUrl('https://www.apartments.com/brooklyn-ny/2/', { pageNumber: 2, totalPages: 6 })).toBe(
+            'https://www.apartments.com/brooklyn-ny/3/',
+        );
+    });
+
+    it('stops on the last page', () => {
+        expect(
+            buildNextPageUrl('https://www.apartments.com/brooklyn-ny/3/', { pageNumber: 3, totalPages: 3 }),
+        ).toBeNull();
     });
 });
 
