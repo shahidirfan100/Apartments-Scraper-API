@@ -1,8 +1,4 @@
-## What does Apartments.com Scraper do?
-
-Apartments.com Scraper collects rental listings from Apartments.com by search URL or location. Enter a city, neighborhood, or ZIP code, or paste an Apartments.com search or property URL, and the Actor returns property names, addresses, rent ranges, amenities, photos, and leasing contact details. Results are saved to an Apify dataset that you can download or connect to another workflow. You can run the Actor on a schedule.
-
-The Actor handles normal Apartments.com search pages, filtered pages, page numbers, and individual property pages. It stops when your result limit is reached, when the last page is reached, or when your page limit is reached.
+Apartments.com Scraper collects apartment rental listings by city, neighborhood, ZIP code, or Apartments.com URL. It returns property names, addresses, rent ranges, amenities, and photos when the listing provides them.
 
 ## Why use Apartments.com Scraper?
 
@@ -276,6 +272,11 @@ Yes. You can run it from Apify Console with the form inputs and download the dat
 ### Is it legal to scrape Apartments.com?
 
 Scraping public web data can be legal, but you are responsible for complying with applicable laws, website terms, and privacy rules. Use the data responsibly and do not overload the site.
+
+## Related Actors
+
+- [Redfin Property Scraper](https://apify.com/shahidirfan/redfin-property-scraper) - Collect property listings from Redfin
+- [Propertyfinder Scraper](https://apify.com/shahidirfan/propertyfinder-scraper) - Collect rental and sales listings from Property Finder
 
 ## Support
 
