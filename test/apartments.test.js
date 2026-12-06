@@ -187,6 +187,12 @@ describe('page classification', () => {
         const missing = '<html><head><title></title></head><body>no data</body></html>';
         expect(classifySearchPage(missing, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
 
+        const titleOnly = '<html><head><title>Apartments for rent</title></head><body></body></html>';
+        expect(classifySearchPage(titleOnly, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
+
+        const missingItems = searchPage({ items: [], total: 12 });
+        expect(classifySearchPage(missingItems, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
+
         const notFound = '<html><head><title>404 Page Not Found</title></head><body></body></html>';
         expect(classifySearchPage(notFound, 'https://www.apartments.com/missing/').kind).toBe('not_found');
     });
