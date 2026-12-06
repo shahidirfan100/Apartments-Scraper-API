@@ -547,11 +547,9 @@ export function classifySearchPage(html, pageUrl) {
     const parsed = parseSearchPage(html, pageUrl);
     if (parsed.items.length) return { kind: 'items', parsed };
     if (parsed.notFound) return { kind: 'not_found', parsed };
-    if (parsed.totalResults === 0 || /(^|\D)0\s+(apartments|rentals|results?)/i.test(parsed.title)) {
+    if (parsed.totalResults === 0 || (parsed.totalResults === null && /^0\s+(apartments|rentals|results?)\b/i.test(parsed.title))) {
         return { kind: 'empty', parsed };
     }
-    if (parsed.totalPages || parsed.pageNumber) return { kind: 'empty', parsed };
-    if (/apartments|rentals/i.test(parsed.title)) return { kind: 'empty', parsed };
     return { kind: 'invalid', parsed };
 }
 
