@@ -1,4 +1,9 @@
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
 import { describe, expect, it, vi } from 'vitest';
+
+import * as apartmentHelpers from '../src/apartments.js';
 
 import {
     buildNextPageUrl,
@@ -186,6 +191,12 @@ describe('page classification', () => {
 
         const missing = '<html><head><title></title></head><body>no data</body></html>';
         expect(classifySearchPage(missing, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
+
+        const titleOnly = '<html><head><title>Apartments for rent</title></head><body></body></html>';
+        expect(classifySearchPage(titleOnly, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
+
+        const missingItems = searchPage({ items: [], total: 12 });
+        expect(classifySearchPage(missingItems, 'https://www.apartments.com/brooklyn-ny/').kind).toBe('invalid');
 
         const notFound = '<html><head><title>404 Page Not Found</title></head><body></body></html>';
         expect(classifySearchPage(notFound, 'https://www.apartments.com/missing/').kind).toBe('not_found');
@@ -376,3 +387,52 @@ describe('media metadata', () => {
         );
     });
 });
+
+for (const [input, wanted, slug, expectedPages] of [
+    [{}, 20, 'brooklyn-ny', 1],
+    [{ location: 'Austin, Texas', results_wanted: 2 }, 2, 'austin-tx', 1],
+    [{ startUrl: 'https://www.apartments.com/chicago-il/', location: 'Brooklyn, NY', max_pages: 5, results_wanted: 100 }, 100, 'chicago-il', 5],
+]) {
+    it(`saves ${wanted} unique properties for ${slug}`, async () => {
+        const raw = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+        const source = raw.replace(/^import \{[\s\S]*?\} from .*?;\r?\n/gm, '');
+        const requests = [];
+        const dataset = [];
+        const exits = [];
+        await vm.runInNewContext(`(async () => { ${source} })()`, {
+            ...apartmentHelpers,
+            Actor: {
+                init: async () => {},
+                getInput: async () => input,
+                pushData: async (rows) => dataset.push(...rows),
+                exit: async ({ exitCode = 0 } = {}) => exits.push(exitCode),
+            },
+            Impit: class {
+                async fetch(url, options) {
+                    if (options?.method === 'POST') return { ok: true, json: async () => ({ Items: [] }) };
+                    const parts = new URL(url).pathname.split('/').filter(Boolean);
+                    const page = Number(parts.at(-1)) || 1;
+                    requests.push({ slug: parts[0], page });
+                    const items = Array.from({ length: 25 }, (_, index) => {
+                        const id = 10000 + ((page - 1) * 24) + index;
+                        return sampleProduct({
+                            url: `https://www.apartments.com/test-residences-${slug}/prop${id}/`,
+                            name: `Property ${id}`,
+                        });
+                    });
+                    const next = `https://www.apartments.com/${slug}/${page + 1}/`;
+                    return { status: 200, text: async () => searchPage({ items, page, next, pages: 8, total: 193 }) };
+                }
+            },
+            CookieJar: class {},
+            log: { info() {}, warning() {}, debug() {}, error() {} },
+            process: { env: {} },
+            URL,
+            setTimeout: (resolve) => resolve(),
+        });
+        expect(exits).toEqual([0]);
+        expect(dataset).toHaveLength(wanted);
+        expect(new Set(dataset.map((item) => item.listing_key)).size).toBe(wanted);
+        expect(requests).toEqual(Array.from({ length: expectedPages }, (_, i) => ({ slug, page: i + 1 })));
+    });
+}

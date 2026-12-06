@@ -338,9 +338,6 @@ async function scrapeSearch(startUrl, input, pools, scrapedAt) {
             break;
         }
         if (verdict.kind === 'empty') {
-            if (pagesProcessed === 0) {
-                throw new Error('No listings were found on the start URL. Check the URL, location, or filters.');
-            }
             stopReason = 'no_items';
             break;
         }
@@ -439,7 +436,7 @@ try {
         log.info('Run complete | saved=1 | pages=1 | mode=detail');
     } else {
         const summary = await scrapeSearch(target.url, input, pools, scrapedAt);
-        if (summary.saved === 0) {
+        if (summary.saved === 0 && summary.stopReason !== 'no_items') {
             throw new Error('No listings were collected. Check the URL, location, filters, or proxy configuration.');
         }
         if (summary.saved < input.resultsWanted) {
